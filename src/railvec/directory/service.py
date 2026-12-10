@@ -11,8 +11,8 @@ def load(path):
         return decode(json.load(source))
 
 
-def freeze(model, calibration, target):
-    catalogue = manufacture(model, calibration)
+def freeze(model, calibration, target, scheme='auto', pin=None):
+    catalogue = manufacture(model, calibration, scheme, pin)
     target = Path(target)
     target.parent.mkdir(parents=True, exist_ok=True)
     scratch = None
@@ -33,12 +33,26 @@ def freeze(model, calibration, target):
 def signatures(first, second):
     before = {(row.sector, row.prototype): row for row in first.entries}
     after = {(row.sector, row.prototype): row for row in second.entries}
+    left_sector = None if first.bay is None else first.bay.sector
+    right_sector = None if second.bay is None else second.bay.sector
+    left = {} if first.bay is None else {item.prototype: item for item in first.bay.entries}
+    right = {} if second.bay is None else {item.prototype: item for item in second.bay.entries}
     return {
         'previous': first.fingerprint,
         'current': second.fingerprint,
         'added': [list(key) for key in sorted(after.keys() - before.keys())],
         'removed': [list(key) for key in sorted(before.keys() - after.keys())],
         'moved': [list(key) for key in sorted(before.keys() & after.keys()) if before[key].center != after[key].center],
+        'bay_before': left_sector,
+        'bay_after': right_sector,
+        'bay_changed': [
+            {'sector': left_sector, 'prototype': name} for name in sorted(left.keys() - right.keys())
+        ] + [
+            {'sector': right_sector, 'prototype': name} for name in sorted(right.keys() - left.keys())
+        ] + [
+            {'sector': right_sector, 'prototype': name} for name in sorted(left.keys() & right.keys())
+            if left[name] != right[name] or left_sector != right_sector
+        ],
     }
 
 
@@ -71,11 +85,19 @@ def review_catalogue(catalogue):
         details['count'] += 1
         details['training_total'] += entry.samples
         details['minimum_training'] = min(details['minimum_training'], entry.samples)
+    for sector, details in sectors.items():
+        details['precision'] = catalogue.mode_for(sector)
     return {
         **result,
         'calibration': catalogue.calibration,
         'entry_count': len(catalogue.entries),
         'sectors': sectors,
+        'residual_bay': None if catalogue.bay is None else {
+            'sector': catalogue.bay.sector,
+            'prototypes': list(catalogue.bay.prototypes),
+            'denominators': {item.prototype: item.denominator for item in catalogue.bay.entries},
+        },
+        'precision': catalogue.precision(),
     }
 
 

@@ -2,8 +2,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from urllib.parse import parse_qs, urlsplit
 
+from .queries.distance import MODES
 
-PATHS = ('/healthz', '/routes', '/active', '/nearest', '/review', '/swaps')
+
+PATHS = ('/healthz', '/routes', '/active', '/nearest', '/review', '/review-credential', '/swaps')
+
+
+def _precision(query):
+    precision = query.get('precision', ['auto'])[0]
+    if precision not in MODES:
+        raise ValueError('precision must be auto, integer-grid or residual-bay')
+    return precision
 
 
 def dispatch(box, target):
@@ -21,9 +30,12 @@ def dispatch(box, target):
                 return 200, box.swaps()
             case '/nearest':
                 return 200, box.nearest(query['sector'][0], tuple(query['v'][0].split(',')),
-                                        int(query.get('limit', ['2'])[0]))
+                                        int(query.get('limit', ['2'])[0]), None, _precision(query))
             case '/review':
                 return 200, box.review(query['request'][0])
+            case '/review-credential':
+                return 200, box.review_credential(int(query['credential'][0]),
+                                                  query.get('request', [None])[0])
             case _:
                 return 404, {'error': 'unknown path'}
     except KeyError as error:

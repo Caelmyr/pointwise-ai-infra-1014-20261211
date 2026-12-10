@@ -6,7 +6,9 @@ from tempfile import TemporaryDirectory
 
 from .appliance.service import Appliance
 from .centroids.service import inspect_center, quality_report, train
+from .directory.bundle import SCHEMES
 from .directory.service import freeze, load, review_catalogue, signatures
+from .queries.distance import MODES
 from .queries.service import batch_search, changes, nearest, nearest_exact, sector_inventory
 from .survey.service import from_file, profile, split_export
 from .trace.service import Trace
@@ -22,10 +24,15 @@ class RailBox:
         self.device = Appliance(Path(home) / 'cartridges.sqlite')
         self.trace = Trace(Path(home) / 'trace.sqlite')
 
-    def train(self, files, label, output):
+    def train(self, files, label, output, bay='auto', sector=None):
         observed = model(files)
-        catalogue = freeze(observed, label, output)
-        return {'catalogue': catalogue.document(), 'training': observed.report(), 'quality': quality_report(observed)}
+        catalogue = freeze(observed, label, output, bay, sector)
+        return {
+            'catalogue': catalogue.document(),
+            'training': observed.report(),
+            'quality': quality_report(observed),
+            'allocation': catalogue.strategy,
+        }
 
     def examine(self, files):
         return profile(map(from_file, files))
@@ -43,25 +50,71 @@ class RailBox:
     def rollback(self, generation):
         return self.device.rollback(generation).report()
 
-    def nearest(self, sector, target, limit, request=None):
+    def nearest(self, sector, target, limit, request=None, precision='auto'):
         cartridge, content = self.device.snapshot()
-        match = nearest(content, sector, target, limit)
-        result = {**match.report(), 'generation': cartridge.generation}
+        match = nearest(content, sector, target, limit, precision)
+        result = {
+            **match.report(),
+            'generation': cartridge.generation,
+            'calibration': cartridge.label,
+            'precision': precision,
+        }
         if request is not None:
             job = self.trace.register(request, sector, target, limit)
-            result['observed'] = self.trace.note(job, cartridge.generation, match).report()
+            observation, credential = self.trace.issue(
+                job, cartridge.generation, match, cartridge.label, precision)
+            result['observed'] = observation.report()
+            result['review_credential'] = credential.report()
         return result
 
     def review(self, request):
         job = self.trace.request(request)
         return self.nearest(job.sector, job.target, job.limit)
 
+    def review_credential(self, sequence, request=None):
+        """Replay a saved query against the directory it was recorded on.
+
+        Reading the pinned generation never touches ``active_slot``; a request
+        made afterwards still uses the live directory.
+        """
+        credential = self.trace.credential(sequence)
+        cartridge, content = self.device.snapshot(credential.generation)
+        if content.fingerprint != credential.fingerprint:
+            raise ValueError('review credential no longer matches its cartridge')
+        if cartridge.label != credential.calibration:
+            raise ValueError('review credential calibration is unavailable')
+        if request is not None and request != credential.request:
+            raise ValueError('credential belongs to a different work request')
+        match = nearest(content, credential.sector, credential.target,
+                        credential.limit, credential.precision)
+        observed = match.report()
+        expected = list(credential.candidates)
+        served = [candidate.prototype for candidate in match.hits]
+        return {
+            'credential': credential.report(),
+            'fingerprint': content.fingerprint,
+            'mode': match.mode,
+            'actual': observed,
+            'matches_original': served == expected,
+            'winner_matches': observed['prototype'] == credential.winner,
+            'active_generation': self.device.snapshot()[0].generation,
+        }
+
+    def credentials(self, request=None):
+        return {'credentials': self.trace.credentials(request)}
+
+    def credential(self, credential, request=None):
+        found = self.trace.credential(credential)
+        if request is not None and request != found.request:
+            raise ValueError('credential belongs to a different work request')
+        return found.report()
+
     def history(self, request):
         return {'observations': self.trace.history(request)}
 
-    def compare(self, first, second, sector, target, limit):
+    def compare(self, first, second, sector, target, limit, precision='auto'):
         a, b = load(first), load(second)
-        return {'directory': signatures(a, b), 'search': changes(a, b, sector, target, limit)}
+        return {'directory': signatures(a, b), 'search': changes(a, b, sector, target, limit, precision)}
 
     def swaps(self):
         return {'swaps': self.device.swaps()}
@@ -82,13 +135,14 @@ class RailBox:
             'engagements': self.device.use_counts(),
         }
 
-    def batch(self, source, limit):
+    def batch(self, source, limit, precision='auto'):
         with Path(source).open(encoding='utf-8') as material:
             requests = json.load(material)
         if not isinstance(requests, list):
             raise ValueError('batch needs an array')
         mark, content = self.device.snapshot()
-        return {**batch_search(content, requests, limit), 'generation': mark.generation}
+        return {**batch_search(content, requests, limit, precision),
+                'generation': mark.generation, 'calibration': mark.label}
 
     def observation(self, sequence):
         return self.trace.observation(sequence)
@@ -108,10 +162,12 @@ def demo():
         return {'training': trained['quality'], 'install': installed, 'query': found}
 
 
-def add_query(command):
+def add_query(command, precision=False):
     command.add_argument('sector')
     command.add_argument('target', nargs=3)
     command.add_argument('--limit', type=int, default=2)
+    if precision:
+        command.add_argument('--precision', choices=MODES, default='auto')
 
 
 def cli():
@@ -135,6 +191,7 @@ def cli():
     batch = commands.add_parser('batch')
     batch.add_argument('source')
     batch.add_argument('--limit', type=int, default=2)
+    batch.add_argument('--precision', choices=MODES, default='auto')
     commands.add_parser('observation').add_argument('sequence', type=int)
     commands.add_parser('request-changes').add_argument('request')
     scale = commands.add_parser('scale')
@@ -148,6 +205,9 @@ def cli():
     fit = commands.add_parser('train')
     fit.add_argument('--label', required=True)
     fit.add_argument('--output', required=True)
+    fit.add_argument('--bay', choices=SCHEMES, default='auto')
+    fit.add_argument('--sector', default=None,
+                     help='pin the residual bay to a sector that needs fractional storage')
     fit.add_argument('files', nargs='+')
     commands.add_parser('examine').add_argument('files', nargs='+')
     exact = commands.add_parser('exact')
@@ -156,14 +216,21 @@ def cli():
     commands.add_parser('install').add_argument('catalogue')
     commands.add_parser('rollback').add_argument('generation', type=int)
     query = commands.add_parser('nearest')
-    add_query(query)
+    add_query(query, precision=True)
     query.add_argument('--request')
     commands.add_parser('review').add_argument('request')
+    review_credential = commands.add_parser('review-credential')
+    review_credential.add_argument('sequence', type=int, metavar='credential')
+    review_credential.add_argument('--request', default=None)
     commands.add_parser('history').add_argument('request')
+    credential = commands.add_parser('credential')
+    credential.add_argument('credential', type=int)
+    credential.add_argument('--request', default=None)
+    commands.add_parser('credentials').add_argument('--request', default=None)
     compare = commands.add_parser('compare')
     compare.add_argument('first')
     compare.add_argument('second')
-    add_query(compare)
+    add_query(compare, precision=True)
     bench_cmd = commands.add_parser('bench')
     bench_cmd.add_argument('--records', type=int, default=1200)
     bench_cmd.add_argument('--repeats', type=int, default=5)

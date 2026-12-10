@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True, slots=True)
@@ -9,6 +9,8 @@ class Cartridge:
     active: bool
     entries: int
     lanes: tuple[str, ...]
+    precision: dict = field(default_factory=dict)
+    bay: str | None = None
 
     def report(self):
         return {
@@ -18,4 +20,6 @@ class Cartridge:
             'active': self.active,
             'entries': self.entries,
             'lanes': list(self.lanes),
+            'precision': dict(self.precision),
+            'residual_bay': self.bay,
         }

@@ -8,7 +8,8 @@ from ..directory.service import unpack as decode
 def _summary(row, directory, current):
     scopes = sorted({entry.sector for entry in directory.entries})
     return Cartridge(row['generation'], row['label'], row['digest'], row['generation'] == current,
-                     len(directory.entries), tuple(scopes))
+                     len(directory.entries), tuple(scopes), directory.precision(),
+                     None if directory.bay is None else directory.bay.sector)
 
 
 class Appliance:

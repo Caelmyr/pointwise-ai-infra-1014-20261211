@@ -97,7 +97,11 @@ class TestCaptureHandoff(unittest.TestCase):
         old, new = result['queries']
         self.assertEqual(old['fingerprint'], new['fingerprint'])
         self.assertEqual(old['prototype'], 'a-main')
-        self.assertEqual(new['prototype'], 'a-yard')
+        # yard is served from the residual bay, so it already resolves exactly.
+        self.assertEqual(new['prototype'], 'b-yard')
+        self.assertEqual(new['mode'], 'residual-bay')
+        legacy = self.box.batch(queries, 2, 'integer-grid')['queries']
+        self.assertEqual([row['prototype'] for row in legacy], ['a-main', 'a-yard'])
         second = self.box.install(self.june)
         reopened = RailBox(self.home)
         current = reopened.batch(queries, 2)

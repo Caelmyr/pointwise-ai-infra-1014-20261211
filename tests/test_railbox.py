@@ -380,7 +380,11 @@ class TestWorkflow(unittest.TestCase):
             box.install(path)
             status, result = dispatch(box, '/nearest?sector=yard&v=0,0,0&limit=1')
             self.assertEqual(status, 200)
-            self.assertEqual(result['prototype'], 'a-yard')
+            # Auto precision reconstructs the exact yard centre from the residual bay.
+            self.assertEqual(result['prototype'], 'b-yard')
+            self.assertEqual(result['mode'], 'residual-bay')
+            legacy = dispatch(box, '/nearest?sector=yard&v=0,0,0&limit=1&precision=integer-grid')[1]
+            self.assertEqual(legacy['prototype'], 'a-yard')
             self.assertEqual(len(result['candidates']), 1)
             self.assertEqual(dispatch(box, '/nearest?sector=yard')[0], 400)
             self.assertEqual(dispatch(box, '/missing')[0], 404)
