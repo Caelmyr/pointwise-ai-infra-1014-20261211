@@ -1,0 +1,9 @@
+services:
+  app:
+    build: .
+    ports:
+      - "127.0.0.1:21286:8080"
+    volumes:
+      - cartridges:/rail/state
+volumes:
+  cartridges:

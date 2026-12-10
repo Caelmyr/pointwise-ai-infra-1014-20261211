@@ -1,0 +1,7 @@
+sample,sector,prototype,camera,width,texture,pitch
+r1,main,a-main,camera-1,0,0,0
+r2,main,b-main,camera-1,0,0,0
+r3,main,b-main,camera-1,0,0,0
+r4,yard,a-yard,camera-2,0,0,0
+r5,yard,b-yard,camera-2,0,0,0
+r6,yard,b-yard,camera-2,0,0,0
